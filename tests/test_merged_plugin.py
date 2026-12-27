@@ -84,6 +84,10 @@ class FakeCtx:
         self.slash: dict = {}
         self.config: dict = {}
         self.warnings: list = []
+        self.tools: dict = {}
+
+    def register_tool(self, **kwargs) -> None:
+        self.tools[kwargs["name"]] = kwargs
 
     def register_web_search_provider(self, provider: Any) -> None:
         self.providers.append(provider)
@@ -100,7 +104,7 @@ class FakeCtx:
 
 def load_package(env: dict) -> Any:
     """Import the plugin package FRESH, so module-level registration re-runs."""
-    for key in ("HERMES_ROUTER_URL", "HERMES_ROUTER_BASE_URL", "HERMES_ROUTER_KEY"):
+    for key in ("AGYROUTE_URL", "AGYROUTE_BASE_URL", "AGYROUTE_KEY", "AGYROUTE_URL", "HERMES_ROUTER_BASE_URL", "AGYROUTE_KEY"):
         os.environ.pop(key, None)
     os.environ.update({k: v for k, v in env.items() if v is not None})
     REGISTERED.clear()
@@ -110,6 +114,8 @@ def load_package(env: dict) -> Any:
     sys.modules.pop("hermes_router_hermes.config", None)
     sys.modules.pop("hermes_router_hermes.model_profile", None)
     sys.modules.pop("hermes_router_hermes.client", None)
+    for name in ("vision_tools", "vision_lane", "vision_image"):
+        sys.modules.pop(f"hermes_router_hermes.{name}", None)
     import hermes_router_hermes  # noqa: PLC0415 - deliberately after the stubs
 
     return hermes_router_hermes
@@ -155,9 +161,16 @@ class MergedPluginTest(unittest.TestCase):
         os.environ.clear()
         os.environ.update(self._env)
 
+    def test_register_also_adds_the_two_image_tools(self):
+        module = load_package({"AGYROUTE_URL": "http://localhost:20128"})
+        ctx = FakeCtx()
+        module.register(ctx)
+        self.assertEqual(set(ctx.tools), {"router_ocr", "router_vision", "router_image"})
+        self.assertTrue(all(tool["check_fn"]() for tool in ctx.tools.values()))
+
     # ── one install, three surfaces ─────────────────────────────────────────
     def test_register_wires_web_search_extract_and_inference_together(self):
-        module = load_package({"HERMES_ROUTER_URL": "http://localhost:20128"})
+        module = load_package({"AGYROUTE_URL": "http://localhost:20128"})
         ctx = FakeCtx()
         module.register(ctx)
 
@@ -187,7 +200,7 @@ class MergedPluginTest(unittest.TestCase):
         self.assertEqual(REGISTERED[0].name, module.model_profile.PROVIDER_NAME)
 
     def test_one_env_pair_serves_all_three_surfaces(self):
-        module = load_package({"HERMES_ROUTER_URL": "https://router.example.com", "HERMES_ROUTER_KEY": "sk-abc"})
+        module = load_package({"AGYROUTE_URL": "https://router.example.com", "AGYROUTE_KEY": "sk-abc"})
         ctx = FakeCtx()
         module.register(ctx)
 
@@ -199,16 +212,16 @@ class MergedPluginTest(unittest.TestCase):
         self.assertEqual(profile.base_url, "https://router.example.com/v1")
         self.assertEqual(profile.models_url, "https://router.example.com/v1/models")
         self.assertEqual(web_status["auth"], "api key")
-        self.assertEqual(profile.env_vars, ("HERMES_ROUTER_KEY", "HERMES_ROUTER_BASE_URL"))
+        self.assertEqual(profile.env_vars, ("AGYROUTE_KEY", "AGYROUTE_BASE_URL"))
 
     def test_register_also_declares_the_config_surface_for_both_halves(self):
-        module = load_package({"HERMES_ROUTER_URL": "http://localhost:20128"})
+        module = load_package({"AGYROUTE_URL": "http://localhost:20128"})
         ctx = FakeCtx()
         module.register(ctx)
-        self.assertIn("hermes_router", ctx.config)
-        declared = ctx.config["hermes_router"]
-        self.assertEqual(declared["base_url_env"], "HERMES_ROUTER_URL")
-        self.assertEqual(declared["api_key_env"], "HERMES_ROUTER_KEY")
+        self.assertIn("agyroute", ctx.config)
+        declared = ctx.config["agyroute"]
+        self.assertEqual(declared["base_url_env"], "AGYROUTE_URL")
+        self.assertEqual(declared["api_key_env"], "AGYROUTE_KEY")
         self.assertEqual(declared["model_provider"], module.PROVIDER_NAME)
         self.assertTrue(declared["search_model"] and declared["fetch_model"])
 
@@ -216,8 +229,8 @@ class MergedPluginTest(unittest.TestCase):
         module = load_package({})
         ctx = FakeCtx()
         module.register(ctx)
-        self.assertEqual(ctx.cli["name"], "hermes-router")
-        self.assertEqual(ctx.slash["name"], "hermes-router-status")
+        self.assertEqual(ctx.cli["name"], "agyroute")
+        self.assertEqual(ctx.slash["name"], "agyroute-status")
 
     def test_cli_surface_matches_the_current_host_signature(self):
         # PluginContext.register_cli_command requires setup_fn — a build
@@ -247,13 +260,13 @@ class MergedPluginTest(unittest.TestCase):
 
         self.assertEqual(manifest["kind"], "backend",
                          "backend is the documented kind for a web provider AND the loader that imports the package")
-        self.assertEqual(manifest["name"], "hermes-router")
+        self.assertEqual(manifest["name"], "agyroute")
         self.assertIn(ctx.providers[0].name, manifest["provides_web_providers"])
 
     def test_manifest_requires_exactly_the_env_pair_both_halves_read(self):
         manifest = read_manifest()
-        self.assertEqual(manifest["requires_env"], ["HERMES_ROUTER_URL", "HERMES_ROUTER_KEY"])
-        module = load_package({"HERMES_ROUTER_URL": "http://localhost:20128"})
+        self.assertEqual(manifest["requires_env"], ["AGYROUTE_URL", "AGYROUTE_KEY"])
+        module = load_package({"AGYROUTE_URL": "http://localhost:20128"})
         ctx = FakeCtx()
         module.register(ctx)
         # The web provider's own config reads the same two names (config.py), so
@@ -282,14 +295,14 @@ class MergedPluginTest(unittest.TestCase):
         sys.modules[name] = module
         spec.loader.exec_module(module)
         self.assertEqual(len(REGISTERED), 1)
-        self.assertEqual(REGISTERED[0].name, "hermes-router")
+        self.assertEqual(REGISTERED[0].name, "agyroute")
         self.assertTrue(callable(module.register))
 
     # ── one doctor / one status for all three ───────────────────────────────
     def test_doctor_covers_all_three_surfaces_and_one_status_row_each(self):
-        env = {"HERMES_ROUTER_URL": "http://localhost:20128"}
+        env = {"AGYROUTE_URL": "http://localhost:20128"}
         module = load_package(env)
-        os.environ["HERMES_ROUTER_URL"] = "http://localhost:20128"
+        os.environ["AGYROUTE_URL"] = "http://localhost:20128"
         ctx = FakeCtx()
         module.register(ctx)
 
@@ -297,14 +310,14 @@ class MergedPluginTest(unittest.TestCase):
         names = [check["name"] for check in report["checks"]]
         self.assertEqual(names, ["config", "model", "catalog"])
         self.assertTrue(report["ok"], report)
-        self.assertEqual(report["status"]["model"]["name"], "hermes-router")
+        self.assertEqual(report["status"]["model"]["name"], "agyroute")
 
         status = ctx.providers[0].status()
-        self.assertEqual(status["provider"], "hermes-router")
+        self.assertEqual(status["provider"], "agyroute")
         self.assertTrue(status["configured"])
 
     def test_cli_setup_prints_every_wiring_key_in_one_place(self):
-        module = load_package({"HERMES_ROUTER_URL": "http://localhost:20128"})
+        module = load_package({"AGYROUTE_URL": "http://localhost:20128"})
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = module._dispatch_cli(["setup", "http://localhost:20128"])
@@ -312,10 +325,10 @@ class MergedPluginTest(unittest.TestCase):
         self.assertEqual(code, 0)
         # The one-command story, printed: install wires the three surfaces; these
         # are the only config keys a user might still want to pin.
-        for needle in ("export HERMES_ROUTER_URL=http://localhost:20128",
-                       "web.search_backend hermes-router",
-                       "web.extract_backend hermes-router",
-                       "model.provider hermes-router"):
+        for needle in ("export AGYROUTE_URL=http://localhost:20128",
+                       "web.search_backend agyroute",
+                       "web.extract_backend agyroute",
+                       "model.provider agyroute"):
             self.assertIn(needle, output)
 
     def test_cli_model_reports_the_catalogue_source(self):

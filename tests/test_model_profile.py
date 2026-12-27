@@ -97,7 +97,7 @@ class _Handler(BaseHTTPRequestHandler):
 def load_plugin(env: dict) -> Any:
     """Import the plugin fresh so its module-level profile reads this env."""
     REGISTERED.clear()
-    for key in ("HERMES_ROUTER_URL", "HERMES_ROUTER_BASE_URL", "HERMES_ROUTER_KEY", "HERMES_ROUTER_AUX_MODEL", "HERMES_ROUTER_MODELS"):
+    for key in ("AGYROUTE_URL", "AGYROUTE_BASE_URL", "AGYROUTE_KEY", "AGYROUTE_AUX_MODEL", "AGYROUTE_MODELS", "HERMES_ROUTER_URL", "HERMES_ROUTER_BASE_URL", "HERMES_ROUTER_KEY", "HERMES_ROUTER_AUX_MODEL", "HERMES_ROUTER_MODELS"):
         os.environ.pop(key, None)
     os.environ.update({k: v for k, v in env.items() if v is not None})
     _install_stub_providers()
@@ -138,19 +138,19 @@ class ProfileTest(unittest.TestCase):
         load_plugin({})
         self.assertEqual(len(REGISTERED), 1, "exactly one profile, registered at module level")
         profile = REGISTERED[0]
-        self.assertEqual(profile.name, "hermes-router")
+        self.assertEqual(profile.name, "agyroute")
         self.assertIn("hermesrouter", profile.aliases)
         self.assertEqual(profile.auth_type, "api_key")
         self.assertEqual(profile.api_mode, "chat_completions")
         self.assertTrue(profile.supports_vision)
-        self.assertEqual(profile.display_name, "Hermes Router")
-        self.assertIn("hermes-router", profile.signup_url)
+        self.assertEqual(profile.display_name, "AgyRoute")
+        self.assertIn("agyroute.dev", profile.signup_url)
         self.assertTrue(profile.description)
 
     def test_env_vars_declare_key_then_base_url_override(self):
         module = load_plugin({})
         profile = REGISTERED[0]
-        self.assertEqual(profile.env_vars, ("HERMES_ROUTER_KEY", "HERMES_ROUTER_BASE_URL"))
+        self.assertEqual(profile.env_vars, ("AGYROUTE_KEY", "AGYROUTE_BASE_URL"))
         self.assertTrue(profile.env_vars[-1].endswith("_BASE_URL"),
                         "Hermes reads the final *_BASE_URL entry as the user base-URL override")
         self.assertNotIn(profile.env_vars[-1], module.PROVIDER_NAME)
@@ -158,8 +158,8 @@ class ProfileTest(unittest.TestCase):
     def test_defaults_point_at_a_local_router(self):
         load_plugin({})
         profile = REGISTERED[0]
-        self.assertEqual(profile.base_url, "http://localhost:20128/v1")
-        self.assertEqual(profile.models_url, "http://localhost:20128/v1/models")
+        self.assertEqual(profile.base_url, "https://api.agyroute.dev/v1")
+        self.assertEqual(profile.models_url, "https://api.agyroute.dev/v1/models")
         self.assertIsNone(profile.default_aux_model, "no invented aux model id")
         self.assertEqual(profile.fallback_models, (), "the live catalogue is the list")
 
@@ -187,9 +187,9 @@ class ProfileTest(unittest.TestCase):
         module.register()
         module.register(ctx=object())
         self.assertEqual(len(REGISTERED), 3)
-        self.assertTrue(all(profile.name == "hermes-router" for profile in REGISTERED),
+        self.assertTrue(all(profile.name == "agyroute" for profile in REGISTERED),
                         "re-registration must stay last-writer-wins with the SAME profile")
-        self.assertEqual({p.base_url for p in REGISTERED}, {"http://localhost:20128/v1"})
+        self.assertEqual({p.base_url for p in REGISTERED}, {"https://api.agyroute.dev/v1"})
 
     # ── live catalogue ─────────────────────────────────────────────────────
     def test_fetch_models_lists_the_router_catalogue(self):
@@ -234,6 +234,29 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(REGISTERED[0].fetch_models(base_url=self.base), ["mimo", "a6api/deepseek-v4.1-flash"])
         self.assertEqual(STATE["requests"][-1]["path"], "/v1/models")
         self.assertEqual(REGISTERED[0].fetch_models(base_url=self.base + "/"), ["mimo", "a6api/deepseek-v4.1-flash"])
+
+    def test_combos_with_a_slash_are_not_reported_as_models(self):
+        module = load_plugin({})
+        module._owners.clear()
+        module._owners.update(module.catalog_owners({"data": [
+            {"id": "agent/master", "owned_by": "auto-router"},
+            {"id": "mimo", "owned_by": "combo"},
+            {"id": "a6api/gemini-4-argon", "owned_by": "a6api"},
+            {"id": "my-alias", "owned_by": "alias"},
+            {"id": "family/gpt"}, 7, None,
+        ]}))
+        try:
+            self.assertTrue(module.is_combo("agent/master"))
+            self.assertTrue(module.is_combo("mimo"))
+            self.assertFalse(module.is_combo("a6api/gemini-4-argon"))
+            self.assertFalse(module.is_combo("my-alias"))
+            # no owner: fall back to the id shape
+            self.assertTrue(module.is_combo("family/gpt"))
+            self.assertTrue(module.is_combo("ocr"))
+            self.assertFalse(module.is_combo("tuansu/qwen3.8-flash"))
+        finally:
+            module._owners.clear()
+        self.assertEqual(module.catalog_owners("not a catalogue"), {})
 
     def test_parse_catalog_ignores_junk(self):
         module = load_plugin({})

@@ -1,73 +1,50 @@
-"""Hermes Router plugin — ONE install for inference, web_search and web_extract.
+"""AgyRoute plugin for Hermes Agent — ONE install for inference, web, OCR, vision & image generation.
 
-The web half is declared exactly like the first-party ``tinyfish`` plugin: a
-``kind: backend`` manifest advertising ``provides_web_providers``, one
-``register(ctx)`` that puts a provider instance into Hermes' web-search registry,
-and optional CLI / in-session surfaces for configuration and diagnosis.
+One manifest (``kind: backend``) wires all surfaces against the same
+``AGYROUTE_URL`` + ``AGYROUTE_KEY`` pair (legacy ``HERMES_ROUTER_URL`` /
+``HERMES_ROUTER_KEY`` remain supported as fallbacks):
 
-The model half (``.model_profile``) declares a ``ProviderProfile`` and registers
-it with Hermes' provider registry — the shape the bundled providers and
-`clinepass`-style plugins use. It used to be a SECOND plugin with its own
-install command; it now rides this one, because the two halves answer to the
-same URL and the same key. Why this arrangement:
-
-* a manifest declares ONE ``kind`` (``kind: backend`` here — the documented path
-  for a web backend, and the path whose loader IMPORTS the package), so the
-  inference surface cannot be declared in a second manifest of the same install;
-* the import is therefore the wiring: ``hermes_router_hermes.model_profile``
-  registers its profile at module level the moment this package is imported,
-  which is exactly how Hermes discovers out-of-tree providers.
-* ``model_profile.py`` imports nothing from this package, so it ALSO works as the
-  documented drop-in ``$HERMES_HOME/plugins/model-providers/hermes-router/__init__.py``
-  (read on the next provider lookup, no restart). That is the escape hatch if a
-  given Hermes build loads plugins after its first provider lookup.
-
-    hermes plugins install quangdigiaz/hermes-router-plugin --enable
-
-Nothing here is required for either provider: if a Hermes build does not expose
-the CLI or command registration API, both providers still register and their
-tools still work. That is deliberate — an integration whose value is the
-router's provider pool must not fail to load because an optional surface name
-changed.
+* inference (``--provider agyroute``, aliases ``hermes-router`` / ``hermesrouter``)
+* ``web_search`` / ``web_extract`` (``POST /v1/search``, ``POST /v1/web/fetch``)
+* ``router_ocr`` (``POST /v1/documents/parse``, default ``combo/ocr``)
+* ``router_vision`` (``POST /v1/chat/completions``, default ``combo/vision``)
+* ``router_image`` (``POST /v1/images/generations``, default ``image/quality``; supports ``image/nanobana``, ``image/gpt``)
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import Any, Dict, List, Optional
 
-from . import model_profile
+from . import image_tools, model_profile, vision_tools
 from .config import load_config, normalize_base_url
-from .provider import PROVIDER_NAME, STANDALONE, HermesRouterWebProvider
+from .provider import PROVIDER_NAME, STANDALONE, AgyRouteWebProvider, HermesRouterWebProvider
 
-__version__ = "0.2.1"
+__version__ = "0.3.1"
 
-__all__ = ["register", "HermesRouterWebProvider", "PROVIDER_NAME", "__version__"]
+__all__ = [
+    "register",
+    "AgyRouteWebProvider",
+    "HermesRouterWebProvider",
+    "PROVIDER_NAME",
+    "model_profile",
+    "vision_tools",
+    "image_tools",
+    "__version__",
+]
 
-CLI_NAME = "hermes-router"
-SLASH_NAME = "hermes-router-status"
+CLI_NAME = PROVIDER_NAME
+SLASH_NAME = f"{PROVIDER_NAME}-status"
 
 
-def _log(kind: str, message: str) -> None:  # pragma: no cover - display only
-    prefix = {"info": "[hermes-router]", "warn": "[hermes-router][warn]", "error": "[hermes-router][error]"}[kind]
-    print(f"{prefix} {message}")
+def _log(level: str, message: str) -> None:
+    stream = sys.stderr if level in ("warn", "error") else sys.stdout
+    print(f"[{PROVIDER_NAME}][{level}] {message}", file=stream)
 
 
-# ── Model half: status + checks ─────────────────────────────────────────────
 def model_checks(live: bool = False, inside_hermes: Optional[bool] = None) -> List[Dict[str, Any]]:
-    """Checks for the inference surface, shaped like the web provider's.
-
-    Offline covers everything that can be known without the router; ``live`` adds
-    the one call that proves the ids the picker would show are readable.
-
-    ``inside_hermes`` separates the two readings of "no provider registry here":
-    running outside Hermes (this module imported by a CLI or a test — nothing to
-    report) versus loaded by Hermes itself while its provider registry is not
-    importable (a real wiring failure). Only the second may fail the check.
-    """
     if inside_hermes is None:
-        # The web ABC importing from `agent.web_search_provider` is the same
-        # evidence, already measured by provider.py at import time.
         inside_hermes = not STANDALONE
     status = model_profile.model_status()
     registered = status["registry_importable"]
@@ -76,7 +53,7 @@ def model_checks(live: bool = False, inside_hermes: Optional[bool] = None) -> Li
             "name": "model",
             "ok": bool(status["base_url"]) and (registered or not inside_hermes),
             "detail": (
-                f"{status['name']} → {status['base_url']}"
+                f"{status['name']} -> {status['base_url']}"
                 + ("" if registered else " (no provider registry in this process)")
             ),
         }
@@ -90,14 +67,14 @@ def model_checks(live: bool = False, inside_hermes: Optional[bool] = None) -> Li
                 "detail": (
                     f"{len(ids)} curated ids ({source}): {', '.join(ids[:4])}"
                     if ids
-                    else "no HERMES_ROUTER_MODELS — Hermes reads the live catalogue from the router"
+                    else "no AGYROUTE_MODELS — Hermes reads the live catalogue from AgyRoute"
                 ),
             }
         )
         return checks
 
     ids, source = model_profile.catalog_ids(live=True)
-    combos = [i for i in ids if "/" not in i]
+    combos = [i for i in ids if model_profile.is_combo(i)]
     checks.append(
         {
             "name": "catalog",
@@ -106,7 +83,7 @@ def model_checks(live: bool = False, inside_hermes: Optional[bool] = None) -> Li
                 f"{len(ids)} ids live — {len(ids) - len(combos)} provider/model, {len(combos)} combos: "
                 f"{', '.join(ids[:4])}"
                 if ids
-                else f"GET /v1/models returned nothing ({source}) — check HERMES_ROUTER_URL / HERMES_ROUTER_KEY"
+                else f"GET /v1/models returned nothing ({source}) — check AGYROUTE_URL / AGYROUTE_KEY"
             ),
         }
     )
@@ -121,17 +98,11 @@ def _print_model_status() -> int:
     _log("info", f"auth         {status['auth']}   api mode {status['api_mode']}   vision {status['supports_vision']}")
     if not status["registry_importable"]:
         _log("warn", "loaded outside Hermes — no provider registry to register into")
-    _log("info", "use it       hermes chat -q \"…\" --provider " + status["name"] + " -m <id>")
+    _log("info", "use it       hermes chat -q \"...\" --provider " + status["name"] + " -m <combo>")
     return 0
 
 
-# ── CLI + slash surfaces ────────────────────────────────────────────────────
 def _cli_setup(subparser: argparse.ArgumentParser) -> None:
-    """argparse tree for ``hermes hermes-router`` (required by the current
-    PluginContext.register_cli_command signature — without it the CLI surface
-    is skipped and `hermes hermes-router …` does not exist). REMAINDER keeps
-    flags like --live/--format as raw strings so _dispatch_cli's own subcommand
-    parsing stays authoritative."""
     subparser.add_argument(
         "args",
         nargs=argparse.REMAINDER,
@@ -144,7 +115,7 @@ def _argv(args: Any) -> List[str]:
         return []
     if isinstance(args, str):
         return args.split()
-    remainder = getattr(args, "args", None)  # argparse.Namespace from setup_fn
+    remainder = getattr(args, "args", None)
     if remainder is not None:
         return [str(item) for item in remainder]
     try:
@@ -155,11 +126,13 @@ def _argv(args: Any) -> List[str]:
 
 def _print_status(provider: HermesRouterWebProvider) -> None:
     status = provider.status()
+    cfg = provider.config
     _log("info", f"backend      {status['provider']}")
-    _log("info", f"base url     {status['base_url'] or '(unset: export HERMES_ROUTER_URL)'}")
+    _log("info", f"base url     {status['base_url'] or '(unset: export AGYROUTE_URL=https://api.agyroute.dev)'}")
     _log("info", f"auth         {status['auth']}")
     _log("info", f"search model {status['search_model']}   fetch model {status['fetch_model']}")
-    _log("info", f"timeouts     search {status['search_timeout_s']}s   fetch {status['fetch_timeout_s']}s")
+    _log("info", f"media tools  ocr={cfg.ocr_model}   vision={cfg.vision_model}   image={cfg.image_model}")
+    _log("info", f"timeouts     search {status['search_timeout_s']}s   fetch {status['fetch_timeout_s']}s   image {cfg.image_timeout_s}s")
     model = model_profile.model_status()
     _log("info", f"inference    {model['name']} @ {model['catalogue_url']} (auth {model['auth']})")
     _log("info", "wire it up   hermes config set web.search_backend " + PROVIDER_NAME)
@@ -178,15 +151,7 @@ def _print_doctor(report: dict) -> None:
 
 
 def _merged_doctor(provider: HermesRouterWebProvider, live: bool = False) -> Dict[str, Any]:
-    """Web checks (offline config, live search+fetch) + the inference checks.
-
-    One doctor for the one install: an operator diagnosing "the agent is not
-    answering" and "the agent cannot search" should not have to run two.
-    """
     report = provider.doctor(live=live)
-    # A missing HERMES_ROUTER_URL fails the web config check and returns early;
-    # the model half keys off the same variable, so its checks are appended
-    # either way — the reader sees ONE root cause instead of two symptoms.
     report["checks"].extend(model_checks(live=live and provider.is_available(), inside_hermes=not STANDALONE))
     report.setdefault("status", {})["model"] = model_profile.model_status()
     report["ok"] = all(check["ok"] for check in report["checks"])
@@ -196,7 +161,7 @@ def _merged_doctor(provider: HermesRouterWebProvider, live: bool = False) -> Dic
 
 
 def _dispatch_cli(args: Any) -> int:
-    """Handler for ``hermes hermes-router <subcommand>``."""
+    """Handler for ``hermes agyroute <subcommand>``."""
     provider = HermesRouterWebProvider()
     argv = _argv(args)
     command = argv[0] if argv else "status"
@@ -206,14 +171,13 @@ def _dispatch_cli(args: Any) -> int:
         return 0 if provider.is_available() else 1
 
     if command == "setup":
-        # Deliberately advisory: writing Hermes' own config is the host's job,
-        # and a plugin that silently rewrites `web.search_backend` is a plugin
-        # that cannot be reasoned about from the config file afterwards.
         url = next((a for a in argv[1:] if a.startswith("http")), None)
         if url:
-            _log("info", f"export HERMES_ROUTER_URL={url}")
-        _log("info", "one URL + one key serve all three surfaces: inference, web_search, web_extract")
-        _log("info", "then, only if you want the router pinned (Hermes auto-detects otherwise):")
+            _log("info", f"export AGYROUTE_URL={url}")
+        else:
+            _log("info", "export AGYROUTE_URL=https://api.agyroute.dev")
+        _log("info", "one URL + one key serve inference, web_search, web_extract, OCR, vision and image generation")
+        _log("info", "then, only if you want AgyRoute pinned (Hermes auto-detects otherwise):")
         _log("info", "  hermes config set web.search_backend " + PROVIDER_NAME)
         _log("info", "  hermes config set web.extract_backend " + PROVIDER_NAME)
         _log("info", "  hermes config set model.provider " + model_profile.PROVIDER_NAME)
@@ -229,14 +193,14 @@ def _dispatch_cli(args: Any) -> int:
         ids, source = model_profile.catalog_ids(live="--live" in argv)
         _log("info", f"catalogue    {len(ids)} ids ({source})")
         for model_id in ids[:10]:
-            kind = "combo" if "/" not in model_id else "model"
+            kind = "combo" if model_profile.is_combo(model_id) else "model"
             _log("info", f"  {model_id}  [{kind}]")
         return code
 
     if command == "search":
         query = " ".join(a for a in argv[1:] if not a.startswith("--"))
         if not query:
-            _log("error", "usage: hermes hermes-router search \"<query>\"")
+            _log("error", "usage: hermes agyroute search \"<query>\"")
             return 2
         result = provider.search(query, limit=5)
         if not result.get("success"):
@@ -249,7 +213,7 @@ def _dispatch_cli(args: Any) -> int:
     if command == "fetch":
         target = next((a for a in argv[1:] if not a.startswith("--")), None)
         if not target:
-            _log("error", "usage: hermes hermes-router fetch <url> [--format markdown]")
+            _log("error", "usage: hermes agyroute fetch <url> [--format markdown]")
             return 2
         fmt = "markdown"
         if "--format" in argv:
@@ -273,15 +237,17 @@ def _status_slash(raw_args: Any) -> str:
     live = "live" in str(raw_args or "").lower()
     if live:
         report = _merged_doctor(provider, live=True)
-        lines = [f"hermes-router: {'ok' if report.get('ok') else 'FAILING'}"]
+        lines = [f"agyroute: {'ok' if report.get('ok') else 'FAILING'}"]
         lines += [f"  {'ok' if c.get('ok') else 'FAIL'} {c['name']}: {c.get('detail')}" for c in report["checks"]]
         return "\n".join(lines)
     status = provider.status()
+    cfg = provider.config
     model = model_profile.model_status()
     return (
-        "hermes-router (inference + web search + fetch)\n"
-        f"  base url: {status['base_url'] or '(unset — export HERMES_ROUTER_URL)'}\n"
+        "agyroute (inference + web search + fetch + OCR/vision/image)\n"
+        f"  base url: {status['base_url'] or '(unset — export AGYROUTE_URL=https://api.agyroute.dev)'}\n"
         f"  web:      search {status['search_model']}   fetch {status['fetch_model']}   auth {status['auth']}\n"
+        f"  media:    ocr {cfg.ocr_model}   vision {cfg.vision_model}   image {cfg.image_model}\n"
         f"  model:    {model['name']} @ {model['catalogue_url']}   auth {model['auth']}\n"
         "  pass 'live' to run one real search, one real fetch and one catalogue fetch"
     )
@@ -294,10 +260,10 @@ def _register_optional_surfaces(ctx: Any) -> None:
         try:
             register_cli(
                 name=CLI_NAME,
-                help="Configure and diagnose the Hermes Router (inference + web search + fetch)",
+                help="Configure and diagnose AgyRoute (inference + web search + fetch + media tools)",
                 setup_fn=_cli_setup,
                 handler_fn=_dispatch_cli,
-                description="Route Hermes inference, web_search and web_extract through a self-hosted Hermes Router.",
+                description="Route Hermes inference, web_search, web_extract, OCR, vision and image generation through AgyRoute.",
             )
         except Exception as exc:  # pragma: no cover - host API variance
             _log("warn", f"CLI surface not registered: {exc}")
@@ -306,7 +272,7 @@ def _register_optional_surfaces(ctx: Any) -> None:
             register_command(
                 name=SLASH_NAME,
                 handler=_status_slash,
-                description="Show the Hermes Router status for all three surfaces; add 'live' to test them.",
+                description="Show AgyRoute status for all surfaces; add 'live' to test them.",
                 args_hint="[live]",
             )
         except Exception as exc:  # pragma: no cover - host API variance
@@ -314,31 +280,27 @@ def _register_optional_surfaces(ctx: Any) -> None:
 
 
 def register(ctx: Any) -> None:
-    """Plugin entry point — called once at load time.
-
-    One call wires all three surfaces:
-      * ``web_search`` / ``web_extract`` → this provider (registry above),
-      * inference → the model profile (registered at import of
-        ``.model_profile``, and again here so a loader that only calls
-        ``register(ctx)`` is covered too — last-writer-wins with the same
-        profile makes that harmless).
-    """
+    """Plugin entry point — called once at load time."""
     provider = HermesRouterWebProvider()
     ctx.register_web_search_provider(provider)
     _register_optional_surfaces(ctx)
+    try:
+        vision_tools.register(ctx)  # router_ocr + router_vision
+    except Exception as exc:  # pragma: no cover - host API variance
+        _log("warn", f"vision tools not registered: {exc}")
+    try:
+        image_tools.register(ctx)  # router_image (/v1/images/generations)
+    except Exception as exc:  # pragma: no cover - host API variance
+        _log("warn", f"image tool not registered: {exc}")
 
-    # The model half. Re-importing is how a loader that skipped the module-level
-    # side effect still ends up with the profile in the registry.
     model_profile.register(ctx)
     if not model_profile.model_registration_available():
         _log("warn", "no Hermes provider registry — inference surface not registered in this process")
 
     if STANDALONE:
-        # Importable without Hermes is what makes this testable; loading it
-        # INSIDE Hermes with the stand-in would mean the real ABC moved.
         _log("warn", "loaded without Hermes' web_search_provider ABC — provider registered on a stand-in base class")
     elif not provider.is_available():
-        _log("warn", "registered, but HERMES_ROUTER_URL is unset so inference, web_search and web_extract will skip it")
+        _log("warn", "registered, but AGYROUTE_URL is unset so inference, web_search and web_extract will skip it")
 
     register_config = getattr(ctx, "register_config", None)
     if callable(register_config):  # pragma: no cover - optional host surface
@@ -346,11 +308,12 @@ def register(ctx: Any) -> None:
             config = load_config()
             register_config(
                 {
-                    "hermes_router": {
-                        "base_url_env": "HERMES_ROUTER_URL",
-                        "api_key_env": "HERMES_ROUTER_KEY",
+                    "agyroute": {
+                        "base_url_env": "AGYROUTE_URL",
+                        "api_key_env": "AGYROUTE_KEY",
                         "search_model": config.search_model,
                         "fetch_model": config.fetch_model,
+                        "image_model": config.image_model,
                         "model_provider": model_profile.PROVIDER_NAME,
                     }
                 }

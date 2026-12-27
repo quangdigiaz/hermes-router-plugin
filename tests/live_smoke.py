@@ -6,7 +6,7 @@ Hermes reads.
 
     HERMES_ROUTER_URL=http://localhost:20128 \
     HERMES_ROUTER_KEY=sk-... \
-    python tests/live_smoke.py [--no-web] [--no-chat]
+    python tests/live_smoke.py [--no-web] [--no-chat] [--no-vision]
 
 In order:
 
@@ -15,7 +15,7 @@ In order:
 2. ``web_search``   → POST /v1/search      returns the fixed web envelope;
 3. ``web_extract``  → POST /v1/web/fetch   returns one document per URL;
 4. inference        → GET  /v1/models      returns ids, reported as
-   ``provider/model`` vs combo (bare name), because a picker full of ids nobody
+   ``provider/model`` vs combo (``owned_by``), because a picker full of ids nobody
    can call is worse than an empty one;
 5. unless ``--no-chat``: one real chat completion through a listed id, proving
    ``choices[0].message`` comes back the way Hermes will read it.
@@ -123,8 +123,8 @@ def model_surface(failures: list, chat_enabled: bool) -> None:
         print("      (check HERMES_ROUTER_URL and, when auth is on, HERMES_ROUTER_KEY)")
         failures.append("inference: catalogue unreadable")
         return
-    combos = [i for i in ids if "/" not in i]
-    models = [i for i in ids if "/" in i]
+    combos = [i for i in ids if model_profile.is_combo(i)]
+    models = [i for i in ids if not model_profile.is_combo(i)]
     print(f"\nlive catalogue: {len(ids)} ids — {len(models)} provider/model, {len(combos)} combos")
     print("  first models:", models[:5])
     print("  first combos:", combos[:5])
@@ -134,7 +134,7 @@ def model_surface(failures: list, chat_enabled: bool) -> None:
     if not chat_enabled or not ids:
         return
     probe = combos[0] if combos else ids[0]
-    api_key = (os.environ.get("HERMES_ROUTER_KEY") or "").strip() or None
+    api_key = (os.environ.get("AGYROUTE_KEY") or os.environ.get("HERMES_ROUTER_KEY") or "").strip() or None
     print(f"\n=== chat via the router with -m {probe} ===")
     result = chat(profile.base_url or "", api_key, probe)
     print("  status:", result["status"])
@@ -151,6 +151,29 @@ def model_surface(failures: list, chat_enabled: bool) -> None:
         failures.append(f"{probe}: HTTP {result['status']}")
 
 
+_PROBE_PNG = (  # 1x1 PNG: enough to prove the lane accepts and answers an image part
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def vision_surface(failures: list) -> None:
+    """Both image lanes through the exact handlers Hermes calls. Spends quota — skip with --no-vision."""
+    from hermes_router_hermes import vision_tools  # noqa: PLC0415
+
+    print("\n=== image lanes (router_ocr / router_vision) ===")
+    image = "data:image/png;base64," + _PROBE_PNG
+    probes = (
+        ("router_ocr", vision_tools.handle_ocr, {"image": image}),
+        ("router_vision", vision_tools.handle_vision, {"image": image, "question": "What is in this image?"}),
+    )
+    for name, handler, args in probes:
+        out = json.loads(handler(args))
+        print(f"  {name}: {json.dumps(out, ensure_ascii=False)[:300]}")
+        # A blank probe image may legitimately read as nothing; every other failure is a real fault.
+        if not out.get("success") and out.get("error_code") != "empty":
+            failures.append(f"{name}: {out.get('error_code')}: {out.get('error')}")
+
+
 def main(argv: list[str]) -> int:
     provider = HermesRouterWebProvider()
     status = provider.status()
@@ -163,6 +186,8 @@ def main(argv: list[str]) -> int:
     if "--no-web" not in argv:
         web_surface(provider, failures)
     model_surface(failures, chat_enabled="--no-chat" not in argv)
+    if "--no-vision" not in argv:
+        vision_surface(failures)
 
     print("\n=== doctor — one report for all three surfaces ===")
     from hermes_router_hermes import _merged_doctor  # noqa: PLC0415 - CLI surface

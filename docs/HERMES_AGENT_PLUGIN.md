@@ -1,49 +1,26 @@
-# Hermes Router plugin for Hermes Agent — install & configure guide
+# AgyRoute Plugin for Hermes Agent — Install & Configure Playbook
 
-One install points all three Hermes Agent surfaces — **inference** (a
-`hermes-router` model provider), **`web_search`** (`POST /v1/search`) and
-**`web_extract`** (`POST /v1/web/fetch`) — at a Hermes Router: one URL, one
-key, one usage ledger. Plugin source lives in [`hermes-plugin/`](../hermes-plugin);
-the human-facing mechanism doc is `hermes-plugin/README.md`. This file is the
-procedure to follow — written for both operators and coding agents.
+One install wires all Hermes Agent surfaces to **AgyRoute** (`https://api.agyroute.dev`):
+- **Inference**: `agyroute` model provider (aliases: `hermes-router`, `hermesrouter`, `hermes_router`)
+- **Web**: `web_search` (`POST /v1/search`) and `web_extract` (`POST /v1/web/fetch`)
+- **Media Tools**: `router_ocr` (`POST /v1/documents/parse`), `router_vision` (`POST /v1/chat/completions`), and **`router_image`** (`POST /v1/images/generations`)
 
-If there is no Hermes Router yet, install it first — the router playbook is
-the `AGENTS.md` shipped with the router source. This guide assumes a
-reachable router.
+Plugin source lives in this repository. Human guides: [`HUONG-DAN.md`](../HUONG-DAN.md) (Vietnamese) and [`README.md`](../README.md) (English).
 
 ---
 
 ## 0. Non-negotiable rules
 
-1. **Router key ≠ provider key.** The plugin needs at most a *router* API key
-   (Router Dashboard → API Keys) — it only guards access to the user's own
-   router. Never ask for, read, or touch upstream *provider* credentials
-   (OpenAI, Tavily, …); those live in the router's database and are entered
-   in the router dashboard by the user.
-2. **Credential entry.** The router key goes into the user's environment
-   (`~/.hermes/.env`, shell profile) — never into tracked files, commit-able
-   dotfiles, or chat. Redact it in anything reported back (first 4 + last 4
-   characters). If the router does not require auth, no key is needed at all.
-3. **No billed calls without consent.** `doctor --live`, `search`, `fetch`,
-   `model --live` and `hermes-plugin/tests/live_smoke.py` send real requests
-   that spend quota — ask first. Offline surfaces (`status`, `doctor` without
-   `--live`, `/hermes-router-status`) make no network calls.
-4. **Preserve unrelated config.** Only `hermes-router`-owned lines in
-   `config.yaml` / `.env` may be written. Other providers, model entries and
-   comments stay byte-for-byte.
-5. **Fail closed.** Report "configured" only when every check in §5 passes.
-   A partially working install is reported as partially working, with the
-   exact failing command.
+1. **AgyRoute key ≠ upstream provider key.** Only an AgyRoute API key (Dashboard → Keys) is ever needed. Never ask for or touch upstream vendor keys.
+2. **Credential hygiene.** Put `AGYROUTE_KEY` in `~/.hermes/.env` or the user's shell profile — never in tracked files or chat. Redact keys in reports (first 4 + last 4 chars).
+3. **No billed calls without consent.** `doctor --live`, `model --live`, `search`, `fetch`, `router_image`, and `live_smoke.py` spend quota — ask first.
+4. **Preserve unrelated config.** Only modify `agyroute`-owned entries in `config.yaml` / `.env`.
+5. **Fail closed.** Report "configured" only when `hermes agyroute doctor` passes.
 
 ## 1. Preflight
 
-1. Hermes Agent must be installed: `hermes --version`. If missing, stop —
-   this plugin is not a standalone tool.
-2. Router reachable: `curl -fsS $ROUTER_URL/api/health` → `{"ok":true}`.
-   Ask the user for the router URL if not already in their env; default local
-   is `http://localhost:20128`.
-3. Ask whether the router requires an API key (`requireApiKey` in router
-   settings / Dashboard → API Keys).
+1. Verify Hermes Agent is installed: `hermes --version`.
+2. Verify AgyRoute is reachable: `curl -fsS https://api.agyroute.dev/api/health` → `{"ok":true}`.
 
 ## 2. Install
 
@@ -51,121 +28,51 @@ reachable router.
 hermes plugins install quangdigiaz/hermes-router-plugin --enable
 ```
 
-or pip:
+or via pip:
 
 ```sh
 pip install "git+https://github.com/quangdigiaz/hermes-router-plugin"
 ```
 
-One install wires all three surfaces. `plugin.yaml` declares a
-single `kind: backend` — the kind whose loader *imports* the package — and
-that import registers the model-provider profile at module level
-(`hermes_router_hermes/model_profile.py`). Do **not** add a second manifest
-or invent `provides_model_providers`; that field does not exist.
-
 ## 3. Configure — one URL, one key
 
 ```sh
-export HERMES_ROUTER_URL="http://localhost:20128"   # trailing /v1 optional
-export HERMES_ROUTER_KEY="sk-..."                    # only when router auth is on
+export AGYROUTE_URL="https://api.agyroute.dev"   # /v1 added automatically
+export AGYROUTE_KEY="sk-..."                     # AgyRoute Dashboard -> Keys
 ```
 
-Persist via `~/.hermes/.env` or the user's shell profile. Both halves read
-the same pair — never set different URLs for inference vs web.
+*(Legacy `HERMES_ROUTER_URL` / `HERMES_ROUTER_KEY` remain supported as fallbacks.)*
 
-`hermes config set` is usually **not needed**:
-
-- web — with `web.search_backend` / `web.extract_backend` unset, Hermes
-  auto-detects the backend from whichever URL/key is present, and the router
-  wins when it's the only one. Pin only if the user also has keys for another
-  web provider.
-- inference — `--provider hermes-router` (aliases `hermesrouter`,
-  `hermes_router`) selects it per call. To make it the *default*, one line in
-  `config.yaml`: `model.provider: hermes-router`.
-
-`hermes hermes-router setup` prints exactly those lines;
-`hermes hermes-router status` shows what both halves resolved.
-
-### Inference-only alternative — do not stack
-
-If the user only wants inference (no web tools), the router itself can write
-`~/.hermes/config.yaml` via `POST /api/cli-tools/hermes-settings` (Dashboard →
-CLI Tools → Hermes; preset builder: `src/lib/cliTools/hermesPreset.js`). Pick
-**one** path for `model.provider` — do not let the router preset and this
-plugin fight over the same field.
-
-## 4. Fallback — provider missing from `/model`
-
-If a Hermes build loads plugins *after* its first provider lookup, the
-profile can be missed for that process. `model_profile.py` is self-contained
-(stdlib + `providers` only) — copy it as the documented drop-in, read on the
-next provider lookup with **no restart**:
+Pin AgyRoute as default (optional — Hermes auto-detects web backends when unset):
 
 ```sh
-mkdir -p "$HERMES_HOME/plugins/model-providers/hermes-router"   # Windows: %LOCALAPPDATA%\hermes\plugins\...
-cp hermes_router_hermes/model_profile.py \
-   "$HERMES_HOME/plugins/model-providers/hermes-router/__init__.py"
+hermes config set model.provider agyroute
+hermes config set web.search_backend agyroute
+hermes config set web.extract_backend agyroute
 ```
 
-Repeat per profile (`hermes -p <profile> …`) when several profiles run.
+Enable media toolsets in `hermes tools` (then restart Hermes):
+- `router_vision` → enables `router_ocr` + `router_vision`
+- `router_image` → enables `router_image`
 
-## 5. Verify — the doctor gate
+## 4. Combo Routing Contract (for agents & callers)
 
-Report "configured" only when every check is OK:
-
-```sh
-hermes hermes-router status    # all three surfaces resolve: url, auth, models
-hermes hermes-router doctor    # offline checks — every line must be "ok"
-```
-
-With explicit consent (billed, Rule 0.3):
-
-```sh
-hermes hermes-router doctor --live   # + one real search, one real fetch, catalogue
-hermes hermes-router model --live    # the ids the /model picker will show
-```
-
-In-session check: `/hermes-router-status [live]`.
-
-**Legacy fallback** (Hermes builds without the plugin CLI surface): verify
-the package imports and the router answers instead —
-
-```sh
-python -c "import hermes_router_hermes"          # registers profile at import
-curl -fsS -H "Authorization: Bearer $HERMES_ROUTER_KEY" \
-     "$HERMES_ROUTER_URL/v1/models"              # non-empty data[]
-```
-
-If any check fails: diagnose (`doctor` detail lines name the failing
-surface), apply the smallest fix (missing env → §3; missed profile → §4),
-and re-run the full gate. Never report done with a FAIL outstanding.
-
-## 6. Report back / undo
-
-Report: what was installed, which surfaces are wired, which files were
-modified (paths + field names, key redacted), the doctor check list, and what
-only the user can do (restart the Hermes session, paste the router key).
-
-Undo: `hermes plugins uninstall hermes-router`, remove the env lines, delete
-the drop-in `__init__.py` if §4 was used.
-
-## Appendix — environment variables
-
-| Env var | Default | Meaning |
+| Combo | Endpoint | Notes |
 |---|---|---|
-| `HERMES_ROUTER_URL` | — (required) | Base URL; `…/` and `…/v1` both work. Serves inference, search, fetch, `/v1/models` |
-| `HERMES_ROUTER_BASE_URL` | — | Same value under Hermes' base-URL-override name; wins if both set |
-| `HERMES_ROUTER_KEY` | none | `Authorization: Bearer …` on all three surfaces + catalogue |
-| `HERMES_ROUTER_AUX_MODEL` | unset | Cheap model id for auxiliary tasks (compression/titles/vision) |
-| `HERMES_ROUTER_MODELS` | unset | Comma-separated ids used only when the live catalogue fetch fails |
-| `HERMES_ROUTER_SEARCH_MODEL` | `auto` | `auto` = router routing, or an id from `/v1/models/web` |
-| `HERMES_ROUTER_FETCH_MODEL` | `auto` | Same, for fetch (`jina-reader`, `fetch-combo`, …) |
-| `HERMES_ROUTER_SEARCH_TIMEOUT_S` | `30` | Whole-request timeout for one search |
-| `HERMES_ROUTER_FETCH_TIMEOUT_S` | `110` | Per-URL fetch timeout |
-| `HERMES_ROUTER_MAX_CHARACTERS` | router default | Hard cap on extracted text |
+| `agent/workhorse`, `agent/master`, `agent/aux`, `agent/cron` | `POST /v1/chat/completions` | Core agent inference combos |
+| `seo/vietnamese` | `POST /v1/chat/completions` | Vietnamese SEO (`gemini -> gpt -> claude`, `minQuality 0.72`) |
+| `vision` (`combo/vision`) | `POST /v1/chat/completions` | Image **understanding** (`gemini -> deepseek -> qwen -> mimo -> gpt`, `minQuality 0.75`) |
+| `ocr` (`combo/ocr`) | `POST /v1/documents/parse` | Verbatim OCR & PDF parsing (NOT `/v1/chat/completions`) |
+| **`image/quality`**, **`image/nanobana`**, **`image/gpt`** | **`POST /v1/images/generations`** | Image **generation** (NOT `/v1/chat/completions`; `image/standard` is retired) |
+| `embed/small`, `embed/large`, `agent/embedding` | `POST /v1/embeddings` | Embeddings |
+| `auto` | `POST /v1/search`, `POST /v1/web/fetch` | Web search & markdown extraction |
 
-Known limits (deliberate): no hardcoded model list (catalogue is discovered
-live; `HERMES_ROUTER_MODELS` is the offline fallback), no `fetch_account_usage`
-(router ledger is dashboard-authenticated), no deep crawl (each URL fetched
-once), `max_tokens` → `max_characters` ≈ 4 chars/token, router `429/402`
-surface verbatim (no plugin retry — the router fails over internally).
+## 5. Verify
+
+```sh
+hermes agyroute status
+hermes agyroute doctor
+hermes agyroute doctor --live   # only with user consent
+```
+
+All checks (`config`, `model`, `catalog`, and `search`/`fetch` in live mode) must report `ok`.

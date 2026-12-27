@@ -3,14 +3,14 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hermes-router-hermes"
-version = "0.2.1"
-description = "Hermes Router for Hermes Agent - inference, web search and web fetch through one self-hosted router"
+name = "agyroute-hermes"
+version = "0.3.1"
+description = "AgyRoute for Hermes Agent - inference, web search, web fetch, OCR, vision and image generation through one gateway"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-authors = [{ name = "Hermes Router" }]
-keywords = ["hermes", "hermes-router", "model-provider", "web-search", "web-fetch", "ai-agent"]
+authors = [{ name = "AgyRoute" }]
+keywords = ["hermes", "agyroute", "hermes-router", "model-provider", "web-search", "web-fetch", "image-generation", "ai-agent"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -23,17 +23,15 @@ classifiers = [
   "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-# No runtime dependencies on purpose: the plugin only POSTs JSON to the
-# operator's own router, so `python_runtime: external` costs them nothing to
-# install. (The reference plugin pulls httpx; urllib is enough here.)
+# No runtime dependencies on purpose: stdlib urllib only.
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/quangdigiaz/hermes-router"
-Repository = "https://github.com/quangdigiaz/hermes-router"
+Homepage = "https://agyroute.dev"
+Repository = "https://github.com/quangdigiaz/hermes-router-plugin"
 
 [project.entry-points."hermes_agent.plugins"]
-hermes-router = "hermes_router_hermes"
+agyroute = "hermes_router_hermes"
 
 [tool.hatch.build.targets.wheel]
 packages = ["hermes_router_hermes"]

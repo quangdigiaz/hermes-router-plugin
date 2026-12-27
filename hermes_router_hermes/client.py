@@ -24,10 +24,13 @@ from urllib.parse import urlparse
 class RouterError(RuntimeError):
     """A router call that did not produce a usable JSON body."""
 
-    def __init__(self, message: str, status: Optional[int] = None, body: str = "") -> None:
+    def __init__(
+        self, message: str, status: Optional[int] = None, body: str = "", retry_after_s: Optional[float] = None
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.body = body
+        self.retry_after_s = retry_after_s
 
 
 def unwrap(payload: Any) -> Dict[str, Any]:
@@ -84,7 +87,12 @@ class RouterClient:
             finally:
                 exc.close()
             parsed = _maybe_json(raw)
-            raise RouterError(error_text(parsed, f"router returned HTTP {exc.code}"), status=exc.code, body=raw) from exc
+            raise RouterError(
+                error_text(parsed, f"router returned HTTP {exc.code}"),
+                status=exc.code,
+                body=raw,
+                retry_after_s=_retry_after_seconds(exc.headers.get("Retry-After") if exc.headers else None),
+            ) from exc
         except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
             raise RouterError(f"cannot reach {urlparse(url).netloc}: {reason}") from exc
@@ -99,6 +107,14 @@ class RouterClient:
         if status >= 400:
             raise RouterError(error_text(parsed, f"router returned HTTP {status}"), status=status, body=raw[:300])
         return parsed
+
+
+def _retry_after_seconds(value: Optional[str]) -> Optional[float]:
+    try:
+        seconds = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds >= 0 else None
 
 
 def _maybe_json(raw: str) -> Any:

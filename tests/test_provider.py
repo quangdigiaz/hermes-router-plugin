@@ -113,7 +113,7 @@ class ProviderTest(unittest.TestCase):
         STATE["routes"] = {"/v1/search": search_ok, "/v1/web/fetch": fetch_ok}
         STATE["requests"] = []
         self._env = dict(os.environ)
-        os.environ["HERMES_ROUTER_URL"] = self.base_url
+        os.environ["AGYROUTE_URL"] = self.base_url
         os.environ.pop("HERMES_ROUTER_KEY", None)
         os.environ.pop("HERMES_ROUTER_SEARCH_MODEL", None)
         os.environ.pop("HERMES_ROUTER_FETCH_MODEL", None)
@@ -127,9 +127,9 @@ class ProviderTest(unittest.TestCase):
 
     # ── identity / availability ────────────────────────────────────────────
     def test_declares_the_name_hermes_wires_by(self):
-        self.assertEqual(self.provider.name, "hermes-router")
+        self.assertEqual(self.provider.name, "agyroute")
         self.assertEqual(PROVIDER_NAME, self.provider.name)
-        self.assertEqual(self.provider.display_name, "Hermes Router")
+        self.assertEqual(self.provider.display_name, "AgyRoute")
         self.assertTrue(self.provider.supports_search())
         self.assertTrue(self.provider.supports_extract())
 
@@ -138,17 +138,17 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(STATE["requests"], [], "is_available() ran on every tools paint — it must stay offline")
 
     def test_unset_url_is_unavailable_and_says_so(self):
-        os.environ.pop("HERMES_ROUTER_URL", None)
+        os.environ.pop("AGYROUTE_URL", None)
         provider = HermesRouterWebProvider()
         self.assertFalse(provider.is_available())
         search = provider.search("anything")
         self.assertFalse(search["success"])
-        self.assertIn("HERMES_ROUTER_URL", search["error"])
+        self.assertIn("AGYROUTE_URL", search["error"])
         extract = provider.extract(["https://example.com"])
         self.assertFalse(extract["success"], "an unconfigured backend is not a per-URL failure")
 
     def test_base_url_env_alias_matches_the_model_provider_plugin(self):
-        os.environ.pop("HERMES_ROUTER_URL", None)
+        os.environ.pop("AGYROUTE_URL", None)
         os.environ["HERMES_ROUTER_BASE_URL"] = self.base_url
         provider = HermesRouterWebProvider()
         self.assertTrue(provider.is_available(), "HERMES_ROUTER_BASE_URL is the sibling model-provider's slot")
@@ -310,12 +310,12 @@ class ProviderTest(unittest.TestCase):
         ctx = FakeContext()
         register(ctx)
         self.assertEqual(len(ctx.providers), 1)
-        self.assertEqual(ctx.providers[0].name, "hermes-router")
+        self.assertEqual(ctx.providers[0].name, "agyroute")
         self.assertTrue(ctx.providers[0].supports_search())
         self.assertTrue(ctx.providers[0].supports_extract())
-        self.assertEqual(ctx.cli[0]["name"], "hermes-router")
+        self.assertEqual(ctx.cli[0]["name"], "agyroute")
         self.assertTrue(callable(ctx.cli[0]["handler_fn"]))
-        self.assertEqual(ctx.commands[0]["name"], "hermes-router-status")
+        self.assertEqual(ctx.commands[0]["name"], "agyroute-status")
 
     def test_register_tolerates_a_host_without_the_optional_surfaces(self):
         class MinimalContext:
