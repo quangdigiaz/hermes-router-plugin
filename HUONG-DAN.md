@@ -42,7 +42,10 @@ export AGYROUTE_KEY="sk-..."                     # tạo tại https://agyroute.
 | `AGYROUTE_SEARCH_MODEL` | `auto` | Combo/model cho `POST /v1/search` |
 | `AGYROUTE_FETCH_MODEL` | `auto` | Combo/model cho `POST /v1/web/fetch` |
 | `AGYROUTE_OCR_MODEL` | `combo/ocr` | Combo cho tool `router_ocr` (`POST /v1/documents/parse`) |
+| `AGYROUTE_OCR_MODE` | `allow` | Quyền OCR: `allow` = được gửi tài liệu tới dịch vụ OCR bên ngoài; `local` = chỉ OCR ngay trên máy chủ gateway |
 | `AGYROUTE_VISION_MODEL` | `combo/vision` | Combo cho tool `router_vision` (`POST /v1/chat/completions`) |
+| `AGYROUTE_VISION_TIMEOUT_S` | `90` | Timeout của `router_ocr` và `router_vision` (giây) |
+| `AGYROUTE_VISION_MAX_BYTES` | `8388608` | Dung lượng ảnh trên máy tối đa cho `router_ocr` / `router_vision` (8 MB) |
 | `AGYROUTE_IMAGE_MODEL` | `image/quality` | Combo mặc định cho tool `router_image` (`POST /v1/images/generations`) |
 | `AGYROUTE_IMAGE_TIMEOUT_S` | `120` | Timeout tạo ảnh (giây) |
 | `AGYROUTE_IMAGE_DIR` | temp dir | Thư mục mặc định để lưu file PNG khi gateway trả `b64_json` |
@@ -102,8 +105,7 @@ Trong phiên chat: `/agyroute-status [live]`.
 | **Embedding (Lớn)** | `embed/large` | `POST /v1/embeddings` | Vector embedding độ chính xác cao |
 | **Embedding (Agent RAG)** | `agent/embedding` | `POST /v1/embeddings` | Pool tổng hợp tự động failover cho bộ nhớ RAG của agent |
 | **Web Search / Fetch** | `auto` | `POST /v1/search` · `POST /v1/web/fetch` | Tìm kiếm web & trích xuất Markdown sạch tự failover |
-| **Âm thanh (TTS / STT)** | `edge-tts/vi-VN-HoaiMyNeural` · `tuansu/whisper-large-v3` | `POST /v1/audio/speech` · `POST /v1/audio/transcriptions` | Chuyển văn bản thành giọng nói tiếng Việt / nhận diện giọng nói |
-| **Video** | `tuansu/seedance-2.0-fast` | `POST /v1/videos/generations` → `GET /v1/videos/{id}` | Tạo video bất đồng bộ (tạo job rồi poll tiến độ) |
+| **Âm thanh (TTS)** | `edge-tts/vi-VN-HoaiMyNeural` | `POST /v1/audio/speech` | Chuyển văn bản thành giọng nói tiếng Việt |
 
 > **Lưu ý**: Combo cũ `image/standard` đã ngừng hỗ trợ từ `2026-12-16`. Hãy chuyển sang một trong 3 combo ảnh bên dưới.
 
@@ -235,12 +237,33 @@ curl -sS https://api.agyroute.dev/v1/chat/completions \
 
 ### OCR / Đọc PDF (`ocr` — `POST /v1/documents/parse`)
 
+**Trong Hermes Agent:** bật toolset **`router_vision`** trong `hermes tools` (toolset này gồm cả `router_ocr` và `router_vision`), khởi động lại Hermes rồi nhắn, ví dụ: *"đọc chữ trong ảnh ./hoa-don.jpg"*.
+
+| Đầu vào của `router_ocr` | Hỗ trợ |
+|---|---|
+| Ảnh trên máy (PNG, JPEG, GIF, WebP, BMP) | Có, tối đa 8 MB |
+| Link `https://` tới ảnh hoặc PDF | Có, gateway tự tải về |
+| File PDF trên máy | Không: gọi API bên dưới |
+
+**Gọi API trực tiếp** (body JSON, mặc định tối đa 25 MB). `file` nhận base64 hoặc data URI; nếu là link công khai thì dùng `url` thay cho `file`:
+
 ```bash
-curl -sS https://api.agyroute.dev/v1/documents/parse \
-  -H "Authorization: Bearer $AGYROUTE_KEY" \
-  -F "file=@./hoa-don.pdf" \
-  -F "provider=auto"
+printf '{"model":"ocr","ocr":"allow","filename":"hoa-don.pdf","file":"%s"}' "$(base64 < hoa-don.pdf | tr -d '\n')" \
+  | curl -sS https://api.agyroute.dev/v1/documents/parse \
+      -H "Authorization: Bearer $AGYROUTE_KEY" \
+      -H "Content-Type: application/json" \
+      -d @-
 ```
+
+Chữ đọc được nằm trong `content.text`. Trường `ocr` quyết định tài liệu được xử lý ở đâu:
+
+| `ocr` | Ý nghĩa |
+|---|---|
+| `never` (mặc định của API) | Không OCR. Bản scan sẽ báo lỗi `document_needs_ocr` |
+| `local` | Chỉ OCR trên máy chủ gateway. Dùng cho CCCD, giấy tờ ngân hàng |
+| `allow` (mặc định của plugin) | Được gửi tài liệu tới cả dịch vụ OCR bên ngoài |
+
+Muốn `router_ocr` chỉ dùng `local`, đặt `AGYROUTE_OCR_MODE=local`.
 
 ### Embedding (`POST /v1/embeddings`)
 

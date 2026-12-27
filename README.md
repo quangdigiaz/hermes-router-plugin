@@ -62,7 +62,10 @@ The plugin was renamed from `hermes-router` to `agyroute`:
 | `AGYROUTE_SEARCH_MODEL` | `auto` | Model/combo for `/v1/search` |
 | `AGYROUTE_FETCH_MODEL` | `auto` | Model/combo for `/v1/web/fetch` |
 | `AGYROUTE_OCR_MODEL` | `combo/ocr` | Combo for `router_ocr` |
+| `AGYROUTE_OCR_MODE` | `allow` | OCR consent: `allow` = hosted OCR engines may receive the document; `local` = on-machine engines on the gateway only |
 | `AGYROUTE_VISION_MODEL` | `combo/vision` | Combo for `router_vision` |
+| `AGYROUTE_VISION_TIMEOUT_S` | `90` | Timeout for `router_ocr` and `router_vision` (seconds) |
+| `AGYROUTE_VISION_MAX_BYTES` | `8388608` | Largest local image `router_ocr` / `router_vision` will send (8 MB) |
 | `AGYROUTE_IMAGE_MODEL` | `image/quality` | Default combo for `router_image` |
 | `AGYROUTE_IMAGE_TIMEOUT_S` | `120` | Image generation timeout (seconds) |
 | `AGYROUTE_IMAGE_DIR` | system temp dir | Default save directory for `b64_json` images |
@@ -84,9 +87,41 @@ Base URL: `https://api.agyroute.dev/v1` · Auth: `Authorization: Bearer $AGYROUT
 | **Image Generation** | **`image/nanobana`** | **`POST /v1/images/generations`** (or `router_image`) | Nano Banana 2+ & Gemini 3+ Image (banners, infographics, Vietnamese typography) |
 | **Image Generation** | **`image/gpt`** | **`POST /v1/images/generations`** (or `router_image`) | GPT Image 2 / 2.5 Flare & Sunburst (complex multi-element layouts) |
 | Embedding | `embed/small`, `embed/large`, `agent/embedding` | `POST /v1/embeddings` | Vector search & agent RAG |
-| Audio / Video | `edge-tts/*`, `tuansu/whisper-large-v3`, `tuansu/seedance-2.0-fast` | `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/videos/generations` | TTS, STT, async video generation |
+| Audio | `edge-tts/*` | `POST /v1/audio/speech` | Text-to-speech |
 
 > Note: `image/standard` was retired on `2026-12-16`. Use `image/quality`, `image/nanobana`, or `image/gpt`.
+
+### OCR & document parsing (`ocr`)
+
+OCR has its own endpoint. **`ocr` does not work on `/v1/chat/completions`** (that returns `400`).
+
+**Inside Hermes Agent:** enable the toolset **`router_vision`** in `hermes tools` (it contains both `router_ocr` and `router_vision`), restart Hermes, then ask for example *"read the text in ./receipt.jpg"*.
+
+| Input to `router_ocr` | Supported |
+|---|---|
+| Local image (PNG, JPEG, GIF, WebP, BMP) | Yes, up to 8 MB |
+| `https://` link to an image or a PDF | Yes, the gateway downloads it |
+| Local PDF file | No: call the API below |
+
+**Direct API call** (JSON body, up to 25 MB by default). `file` takes base64 or a data URI; use `url` instead for a public link:
+
+```bash
+printf '{"model":"ocr","ocr":"allow","filename":"invoice.pdf","file":"%s"}' "$(base64 < invoice.pdf | tr -d '\n')" \
+  | curl -sS https://api.agyroute.dev/v1/documents/parse \
+      -H "Authorization: Bearer $AGYROUTE_KEY" \
+      -H "Content-Type: application/json" \
+      -d @-
+```
+
+The text is returned in `content.text`. The `ocr` field controls consent:
+
+| `ocr` | Meaning |
+|---|---|
+| `never` (API default) | No OCR. A scanned document fails with `document_needs_ocr` |
+| `local` | On-machine OCR on the gateway only. Use for ID cards and bank documents |
+| `allow` (plugin default) | Hosted OCR engines may also receive the document |
+
+Set `AGYROUTE_OCR_MODE=local` to make `router_ocr` use `local`.
 
 ### Image Generation Examples (`POST /v1/images/generations`)
 

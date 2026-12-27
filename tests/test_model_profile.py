@@ -125,7 +125,7 @@ class ProfileTest(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        STATE.update({"payload": {"object": "list", "data": [{"id": "mimo"}, {"id": "a6api/deepseek-v4.1-flash"}]},
+        STATE.update({"payload": {"object": "list", "data": [{"id": "mimo"}, {"id": "vendor-a/deepseek-v4.1-flash"}]},
                       "status": 200, "raw": None, "requests": []})
         self._env = dict(os.environ)
 
@@ -195,7 +195,7 @@ class ProfileTest(unittest.TestCase):
     def test_fetch_models_lists_the_router_catalogue(self):
         module = load_plugin({"HERMES_ROUTER_URL": self.base, "HERMES_ROUTER_KEY": "sk-test"})
         ids = REGISTERED[0].fetch_models()
-        self.assertEqual(ids, ["mimo", "a6api/deepseek-v4.1-flash"])
+        self.assertEqual(ids, ["mimo", "vendor-a/deepseek-v4.1-flash"])
         sent = STATE["requests"][-1]
         self.assertEqual(sent["path"], "/v1/models")
         self.assertEqual(sent["auth"], "Bearer sk-test")
@@ -231,9 +231,9 @@ class ProfileTest(unittest.TestCase):
 
     def test_fetch_models_honours_an_explicit_base_url_argument(self):
         load_plugin({})
-        self.assertEqual(REGISTERED[0].fetch_models(base_url=self.base), ["mimo", "a6api/deepseek-v4.1-flash"])
+        self.assertEqual(REGISTERED[0].fetch_models(base_url=self.base), ["mimo", "vendor-a/deepseek-v4.1-flash"])
         self.assertEqual(STATE["requests"][-1]["path"], "/v1/models")
-        self.assertEqual(REGISTERED[0].fetch_models(base_url=self.base + "/"), ["mimo", "a6api/deepseek-v4.1-flash"])
+        self.assertEqual(REGISTERED[0].fetch_models(base_url=self.base + "/"), ["mimo", "vendor-a/deepseek-v4.1-flash"])
 
     def test_combos_with_a_slash_are_not_reported_as_models(self):
         module = load_plugin({})
@@ -241,19 +241,19 @@ class ProfileTest(unittest.TestCase):
         module._owners.update(module.catalog_owners({"data": [
             {"id": "agent/master", "owned_by": "auto-router"},
             {"id": "mimo", "owned_by": "combo"},
-            {"id": "a6api/gemini-4-argon", "owned_by": "a6api"},
+            {"id": "vendor-a/gemini-4-argon", "owned_by": "vendor-a"},
             {"id": "my-alias", "owned_by": "alias"},
             {"id": "family/gpt"}, 7, None,
         ]}))
         try:
             self.assertTrue(module.is_combo("agent/master"))
             self.assertTrue(module.is_combo("mimo"))
-            self.assertFalse(module.is_combo("a6api/gemini-4-argon"))
+            self.assertFalse(module.is_combo("vendor-a/gemini-4-argon"))
             self.assertFalse(module.is_combo("my-alias"))
             # no owner: fall back to the id shape
             self.assertTrue(module.is_combo("family/gpt"))
             self.assertTrue(module.is_combo("ocr"))
-            self.assertFalse(module.is_combo("tuansu/qwen3.8-flash"))
+            self.assertFalse(module.is_combo("vendor-b/qwen3.8-flash"))
         finally:
             module._owners.clear()
         self.assertEqual(module.catalog_owners("not a catalogue"), {})
