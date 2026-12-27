@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hermes_router_hermes import vision_tools  # noqa: E402
-from hermes_router_hermes.vision_lane import LANE_ANALYZE, LANE_OCR, LaneResult  # noqa: E402
+from hermes_router_hermes.vision_lane import LANE_ANALYZE, LANE_OCR, LANE_TEXT, LaneResult  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
 ENV = {"HERMES_ROUTER_URL": "http://localhost:20128"}
@@ -32,16 +32,16 @@ class FakeCtx:
 
 class FakeLane:
     def __init__(self, result):
-        self.result = result
+        self.results = list(result) if isinstance(result, (list, tuple)) else [result]
         self.calls = []
 
     def __call__(self, client, lane, model, image_part, prompt, **kw):
         self.calls.append({"lane": lane, "model": model, "image_part": image_part, "prompt": prompt, **kw})
-        return self.result
+        return self.results[min(len(self.calls), len(self.results)) - 1]
 
 
 def clean_env(extra=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HERMES_ROUTER_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_ROUTER_", "AGYROUTE_"))}
     env.update(extra or {})
     return mock.patch.dict(os.environ, env, clear=True)
 
@@ -107,11 +107,54 @@ class HandlerTests(unittest.TestCase):
         out, fake = self.call(vision_tools.handle_ocr, {"image": str(self.png)}, LaneResult(True, text="ABC", model="vietocr", attempts=1))
         self.assertEqual(out, {"success": True, "text": "ABC", "model": "vietocr"})
         self.assertEqual((fake.calls[0]["lane"], fake.calls[0]["model"]), (LANE_OCR, "combo/ocr"))
-        self.assertIn("exactly", fake.calls[0]["prompt"].lower())
+        self.assertEqual(len(fake.calls), 1)
 
-    def test_ocr_instructions_override(self):
-        _, fake = self.call(vision_tools.handle_ocr, {"image": str(self.png), "instructions": "only digits"}, LaneResult(True, text="1"))
-        self.assertEqual(fake.calls[0]["prompt"], "only digits")
+    OCR_ARGS = {"instructions": "only the {text} total"}
+
+    def test_ocr_instructions_filter_the_text_that_was_read(self):
+        out, fake = self.call(
+            vision_tools.handle_ocr, {"image": str(self.png), **self.OCR_ARGS},
+            [LaneResult(True, text="Shop A\nTotal 120", model="vietocr"), LaneResult(True, text="120", model="agent/aux")],
+        )
+        self.assertEqual(out, {
+            "success": True, "text": "120", "full_text": "Shop A\nTotal 120", "instructions_applied": True, "model": "vietocr",
+        })
+        self.assertEqual([c["lane"] for c in fake.calls], [LANE_OCR, LANE_TEXT])
+        second = fake.calls[1]
+        self.assertEqual((second["model"], second["image_part"]), ("agent/aux", None))
+        self.assertIn("only the {text} total", second["prompt"])
+        self.assertEqual(second["prompt"].count("Shop A\nTotal 120"), 1)
+        self.assertIn("<document>\nShop A", second["prompt"])
+
+    def test_ocr_instructions_failure_returns_the_full_text_and_says_so(self):
+        out, _ = self.call(
+            vision_tools.handle_ocr, {"image": str(self.png), **self.OCR_ARGS},
+            [LaneResult(True, text="Total 120", model="vietocr"), LaneResult(False, error_code="billing", error="no plan")],
+        )
+        self.assertTrue(out["success"])
+        self.assertEqual((out["text"], out["full_text"], out["instructions_applied"]), ("Total 120", "Total 120", False))
+        self.assertIn("no plan", out["note"])
+
+    def test_ocr_instructions_never_send_text_out_in_local_mode(self):
+        out, fake = self.call(
+            vision_tools.handle_ocr, {"image": str(self.png), **self.OCR_ARGS},
+            LaneResult(True, text="Total 120", model="vietocr"), env={**ENV, "AGYROUTE_OCR_MODE": "local"},
+        )
+        self.assertEqual([c["lane"] for c in fake.calls], [LANE_OCR])
+        self.assertEqual((out["text"], out["instructions_applied"]), ("Total 120", False))
+
+    def test_ocr_failure_skips_the_instructions_step(self):
+        out, fake = self.call(
+            vision_tools.handle_ocr, {"image": str(self.png), **self.OCR_ARGS}, LaneResult(False, error_code="auth", error="no"),
+        )
+        self.assertEqual((out["success"], len(fake.calls)), (False, 1))
+
+    def test_ocr_instructions_use_the_configured_aux_combo(self):
+        _, fake = self.call(
+            vision_tools.handle_ocr, {"image": str(self.png), **self.OCR_ARGS},
+            LaneResult(True, text="x"), env={**ENV, "AGYROUTE_AUX_MODEL": "agent/workhorse"},
+        )
+        self.assertEqual(fake.calls[1]["model"], "agent/workhorse")
 
     def test_vision_uses_question_and_pro_model(self):
         out, fake = self.call(

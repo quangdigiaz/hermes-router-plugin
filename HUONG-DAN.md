@@ -265,6 +265,8 @@ Chữ đọc được nằm trong `content.text`. Trường `ocr` quyết địn
 
 Muốn `router_ocr` chỉ dùng `local`, đặt `AGYROUTE_OCR_MODE=local`.
 
+`router_ocr` còn nhận `instructions`, ví dụ "chỉ lấy tổng tiền". Tool đọc nguyên văn trước, rồi dùng `AGYROUTE_AUX_MODEL` (mặc định `agent/aux`) để lọc theo yêu cầu; bước lọc này tính thêm token chat. Kết quả nằm trong `text`, bản nguyên văn nằm trong `full_text`. Nếu `instructions_applied` là `false` thì `text` là bản nguyên văn. Khi đặt `AGYROUTE_OCR_MODE=local`, bước lọc bị bỏ qua để nội dung không tới model bên ngoài.
+
 ### Embedding (`POST /v1/embeddings`)
 
 ```bash

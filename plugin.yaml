@@ -1,5 +1,5 @@
 name: agyroute
-version: 0.3.1
+version: 0.3.2
 description: "AgyRoute for Hermes Agent — ONE install wires inference (agyroute model provider with all combos and fail-over), web_search (/v1/search), web_extract (/v1/web/fetch), plus three media tools: router_ocr (verbatim text/PDF via /v1/documents/parse), router_vision (image analysis via /v1/chat/completions), and router_image (image generation via /v1/images/generations with image/quality, image/nanobana, image/gpt). One URL, one key, one ledger."
 author: AgyRoute
 # ONE kind, on purpose: a manifest declares a single `kind`, and `backend` is the

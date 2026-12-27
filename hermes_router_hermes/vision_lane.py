@@ -1,11 +1,13 @@
 """Call one of the router's image lanes and classify what comes back.
 
-Two lanes, two request shapes:
+Three lanes, three request shapes:
 
 * ``LANE_OCR``      ``/documents/parse`` — verbatim extraction by dedicated OCR
   engines (``combo/ocr``), billed per call as ``documentParse``.
 * ``LANE_ANALYZE``  ``/chat/completions`` — interpretation of the image by a
   multimodal LLM (``combo/vision``), billed as llm tokens.
+* ``LANE_TEXT``     ``/chat/completions`` — text only, no image: applies the
+  caller's extraction rule to text that OCR already read.
 
 Tools registered by a Hermes plugin do not pass through Hermes' auxiliary retry
 ladder, so the retry policy lives here: transient failures (429/502/503/504/524,
@@ -25,7 +27,8 @@ from .client import RouterClient, RouterError
 
 LANE_OCR = "ocr"
 LANE_ANALYZE = "analyze"
-_PATHS = {LANE_OCR: "/documents/parse", LANE_ANALYZE: "/chat/completions"}
+LANE_TEXT = "text"
+_PATHS = {LANE_OCR: "/documents/parse", LANE_ANALYZE: "/chat/completions", LANE_TEXT: "/chat/completions"}
 
 DEFAULT_TIMEOUT_S = 90.0
 DEFAULT_MAX_RETRIES = 2
@@ -113,7 +116,7 @@ def run_lane(
     client: RouterClient,
     lane: str,
     model: str,
-    image_part: Dict[str, Any],
+    image_part: Optional[Dict[str, Any]],
     prompt: str,
     *,
     timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -122,7 +125,9 @@ def run_lane(
     ocr_mode: str = "allow",
 ) -> LaneResult:
     if lane == LANE_OCR:
-        body = _ocr_body(model, image_part, ocr_mode)
+        body = _ocr_body(model, image_part or {}, ocr_mode)
+    elif lane == LANE_TEXT:
+        body = {"model": model, "stream": False, "messages": [{"role": "user", "content": prompt}]}
     else:
         body = {
             "model": model,

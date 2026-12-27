@@ -123,6 +123,8 @@ The text is returned in `content.text`. The `ocr` field controls consent:
 
 Set `AGYROUTE_OCR_MODE=local` to make `router_ocr` use `local`.
 
+`router_ocr` also accepts `instructions`, for example "return only the total". It reads the document verbatim, then `AGYROUTE_AUX_MODEL` (default `agent/aux`) picks out what you asked for; that second step uses chat tokens. The answer has the result in `text` and the verbatim reading in `full_text`. If `instructions_applied` is `false`, `text` is the verbatim reading. With `AGYROUTE_OCR_MODE=local` this step is skipped, so the text never reaches a hosted model.
+
 ### Image Generation Examples (`POST /v1/images/generations`)
 
 Image generation uses **`/v1/images/generations`** (NOT `/v1/chat/completions`):

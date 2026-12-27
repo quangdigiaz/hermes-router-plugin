@@ -15,7 +15,7 @@ from typing import Any, List
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hermes_router_hermes.client import RouterError  # noqa: E402
-from hermes_router_hermes.vision_lane import LANE_ANALYZE, LANE_OCR, run_lane  # noqa: E402
+from hermes_router_hermes.vision_lane import LANE_ANALYZE, LANE_OCR, LANE_TEXT, run_lane  # noqa: E402
 
 IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
 IMAGE_HTTP = {"type": "image_url", "image_url": {"url": "https://img.example/id.png"}}
@@ -84,6 +84,13 @@ class RequestShapeTests(unittest.TestCase):
         self.assertEqual(client.calls[0]["body"]["model"], "combo/vision")
         content = client.calls[0]["body"]["messages"][0]["content"]
         self.assertEqual([part["type"] for part in content], ["text", "image_url"])
+
+    def test_text_lane_sends_plain_text_without_an_image(self):
+        client = FakeClient([ok("120")])
+        result = run_lane(client, LANE_TEXT, "agent/aux", None, "total?", sleep=lambda _s: None)
+        self.assertEqual(client.calls[0]["path"], "/chat/completions")
+        self.assertEqual(client.calls[0]["body"]["messages"], [{"role": "user", "content": "total?"}])
+        self.assertEqual((result.ok, result.text), (True, "120"))
 
 
 class RetryTests(unittest.TestCase):

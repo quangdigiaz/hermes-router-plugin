@@ -72,6 +72,7 @@ Enable media toolsets in `hermes tools` (then restart Hermes):
 - `router_ocr` lives in the `router_vision` toolset. It accepts a local image (PNG, JPEG, GIF, WebP, BMP, up to 8 MB) or an `https://` link to an image or PDF. It rejects a local PDF: send that to `/v1/documents/parse` as JSON (`file` = base64 or data URI, not a multipart upload).
 - Direct API calls must set `"ocr": "allow"` or `"ocr": "local"` for scans; the API default `never` answers `document_needs_ocr`.
 - The plugin defaults to `allow`, which may send the document to a hosted OCR engine. For ID cards or bank documents, set `AGYROUTE_OCR_MODE=local` first.
+- `router_ocr` accepts `instructions`: it reads verbatim, then `AGYROUTE_AUX_MODEL` (default `agent/aux`) picks out what was asked. Read the result from `text`, the full reading from `full_text`, and check `instructions_applied`. Skipped in `local` mode.
 
 ## 5. Verify
 

@@ -21,7 +21,7 @@ from . import image_tools, model_profile, vision_tools
 from .config import load_config, normalize_base_url
 from .provider import PROVIDER_NAME, STANDALONE, AgyRouteWebProvider, HermesRouterWebProvider
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 __all__ = [
     "register",

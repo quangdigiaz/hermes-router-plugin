@@ -46,6 +46,8 @@ DEFAULT_VISION_MODEL = "combo/vision"
 # OCR consent for /v1/documents/parse: "local" = on-machine engines only
 # (the image never leaves the host), "allow" also permits hosted OCR upstreams.
 DEFAULT_OCR_MODE = "allow"
+# Cheap chat combo that applies router_ocr's optional ``instructions`` to the text.
+DEFAULT_AUX_MODEL = "agent/aux"
 DEFAULT_VISION_TIMEOUT_S = 90.0
 DEFAULT_VISION_MAX_BYTES = 8 * 1024 * 1024
 # Image generation lane (/v1/images/generations):
@@ -114,6 +116,7 @@ class RouterConfig:
     vision_timeout_s: float = DEFAULT_VISION_TIMEOUT_S
     vision_max_bytes: int = DEFAULT_VISION_MAX_BYTES
     ocr_mode: str = DEFAULT_OCR_MODE
+    aux_model: str = DEFAULT_AUX_MODEL
     image_model: str = DEFAULT_IMAGE_MODEL
     image_timeout_s: float = DEFAULT_IMAGE_TIMEOUT_S
     image_dir: Optional[str] = None
@@ -148,6 +151,7 @@ def load_config() -> RouterConfig:
         vision_timeout_s=_env_float(("AGYROUTE_VISION_TIMEOUT_S", "HERMES_ROUTER_VISION_TIMEOUT_S"), DEFAULT_VISION_TIMEOUT_S),
         vision_max_bytes=_env_int("AGYROUTE_VISION_MAX_BYTES", "HERMES_ROUTER_VISION_MAX_BYTES") or DEFAULT_VISION_MAX_BYTES,
         ocr_mode=_env("AGYROUTE_OCR_MODE", "HERMES_ROUTER_OCR_MODE") or DEFAULT_OCR_MODE,
+        aux_model=_env("AGYROUTE_AUX_MODEL", "HERMES_ROUTER_AUX_MODEL") or DEFAULT_AUX_MODEL,
         image_model=_env("AGYROUTE_IMAGE_MODEL", "HERMES_ROUTER_IMAGE_MODEL") or DEFAULT_IMAGE_MODEL,
         image_timeout_s=_env_float(("AGYROUTE_IMAGE_TIMEOUT_S", "HERMES_ROUTER_IMAGE_TIMEOUT_S"), DEFAULT_IMAGE_TIMEOUT_S),
         image_dir=_env("AGYROUTE_IMAGE_DIR", "HERMES_ROUTER_IMAGE_DIR"),
